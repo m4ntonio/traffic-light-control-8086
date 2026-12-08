@@ -24,10 +24,14 @@ export const INTERSECTION_EXIT_S = 514;
 export const SPAWN_S = -60;
 export const DESPAWN_S = WORLD_SIZE + 65;
 
-export interface Point2D {
-  x: number;
-  y: number;
-}
+export const PED_SPAWN_S = -22;
+export const PED_STOP_S = 310;
+export const PED_CROSSWALK_EXIT_S = 482;
+export const PED_DESPAWN_S = WORLD_SIZE + 24;
+export const PED_CORRIDOR_COUNT = 4;
+
+const NEAR_SIDEWALK_CENTER = 313;
+const FAR_SIDEWALK_CENTER = 487;
 
 export interface WorldPose {
   x: number;
@@ -84,41 +88,47 @@ export function isPointOnPedestrianButton(worldX: number, worldY: number): boole
   return false;
 }
 
-export interface CrosswalkSegment {
-  id: string;
-  start: Point2D;
-  end: Point2D;
-  waitForward: Point2D;
-  waitReverse: Point2D;
-}
+/**
+ * Maps a 1D sidewalk corridor coordinate `s` (from PED_SPAWN_S to PED_DESPAWN_S)
+ * to 2D world coordinates `(x, y)` and heading `angle`.
+ * Corridors:
+ * - 0: NORTH horizontal sidewalk (y ≈ 313)
+ * - 1: SOUTH horizontal sidewalk (y ≈ 487)
+ * - 2: WEST vertical sidewalk (x ≈ 313)
+ * - 3: EAST vertical sidewalk (x ≈ 487)
+ */
+export function sidewalkToWorld(
+  corridor: number,
+  reverse: boolean,
+  s: number,
+  lateralOffset: number
+): WorldPose {
+  const posAlong = reverse ? WORLD_SIZE - s : s;
 
-export const CROSSWALKS: readonly CrosswalkSegment[] = [
-  {
-    id: 'NORTH',
-    start: { x: 326, y: 303 },
-    end: { x: 474, y: 303 },
-    waitForward: { x: 308, y: 305 },
-    waitReverse: { x: 492, y: 305 },
-  },
-  {
-    id: 'SOUTH',
-    start: { x: 326, y: 497 },
-    end: { x: 474, y: 497 },
-    waitForward: { x: 308, y: 495 },
-    waitReverse: { x: 492, y: 495 },
-  },
-  {
-    id: 'WEST',
-    start: { x: 303, y: 326 },
-    end: { x: 303, y: 474 },
-    waitForward: { x: 305, y: 308 },
-    waitReverse: { x: 305, y: 492 },
-  },
-  {
-    id: 'EAST',
-    start: { x: 497, y: 326 },
-    end: { x: 497, y: 474 },
-    waitForward: { x: 495, y: 308 },
-    waitReverse: { x: 495, y: 492 },
-  },
-] as const;
+  switch (corridor) {
+    case 0:
+      return {
+        x: posAlong,
+        y: NEAR_SIDEWALK_CENTER + lateralOffset,
+        angle: reverse ? Math.PI : 0,
+      };
+    case 1:
+      return {
+        x: posAlong,
+        y: FAR_SIDEWALK_CENTER + lateralOffset,
+        angle: reverse ? Math.PI : 0,
+      };
+    case 2:
+      return {
+        x: NEAR_SIDEWALK_CENTER + lateralOffset,
+        y: posAlong,
+        angle: reverse ? -Math.PI / 2 : Math.PI / 2,
+      };
+    default:
+      return {
+        x: FAR_SIDEWALK_CENTER + lateralOffset,
+        y: posAlong,
+        angle: reverse ? -Math.PI / 2 : Math.PI / 2,
+      };
+  }
+}

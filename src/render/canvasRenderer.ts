@@ -436,42 +436,12 @@ export class CanvasRenderer {
       ctx.fillStyle = isNight ? 'rgba(0, 0, 0, 0.45)' : 'rgba(15, 23, 42, 0.28)';
       this.fillRoundedRect(ctx, -halfL + 2, -halfW + 3, car.length, car.width, 6);
 
-      // Side mirrors
-      ctx.fillStyle = car.color;
-      ctx.fillRect(halfL * 0.18, -halfW - 2, 4, 3);
-      ctx.fillRect(halfL * 0.18, halfW - 1, 4, 3);
-
-      // Main chassis
-      ctx.fillStyle = car.color;
-      this.fillRoundedRect(ctx, -halfL, -halfW, car.length, car.width, 6);
-
-      // Subtle chassis outline
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
-      ctx.lineWidth = 1;
-      this.strokeRoundedRect(ctx, -halfL, -halfW, car.length, car.width, 6);
-
-      // Cabin / glass
-      ctx.fillStyle = '#0f172a';
-      if (car.kind === 'van') {
-        // Large front windshield + slight roof ribs
-        this.fillRoundedRect(ctx, halfL * 0.18, -halfW + 3, halfL * 0.56, car.width - 6, 3);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
-        ctx.fillRect(-halfL + 5, -halfW + 4, car.length * 0.5, 2);
-        ctx.fillRect(-halfL + 5, halfW - 6, car.length * 0.5, 2);
+      if (car.kind === 'truck') {
+        this.drawTruckBody(ctx, car, halfL, halfW, isNight);
+      } else if (car.kind === 'bus') {
+        this.drawBusBody(ctx, car, halfL, halfW, isNight);
       } else {
-        // Front & rear glass + roof
-        this.fillRoundedRect(ctx, -halfL * 0.55, -halfW + 3, car.length * 0.62, car.width - 6, 4);
-        ctx.fillStyle = car.color;
-        this.fillRoundedRect(ctx, -halfL * 0.32, -halfW + 4.5, car.length * 0.34, car.width - 9, 2.5);
-      }
-
-      // Taxi roof sign
-      if (car.kind === 'taxi') {
-        ctx.fillStyle = '#fef08a';
-        this.fillRoundedRect(ctx, -4, -5, 8, 10, 2);
-        ctx.strokeStyle = '#854d0e';
-        ctx.lineWidth = 0.8;
-        this.strokeRoundedRect(ctx, -4, -5, 8, 10, 2);
+        this.drawLightVehicleBody(ctx, car, halfL, halfW);
       }
 
       // Headlights
@@ -497,6 +467,158 @@ export class CanvasRenderer {
       ctx.fillRect(-halfL, halfW - 7.5, 2.5, 4.5);
 
       ctx.restore();
+    }
+  }
+
+  private drawLightVehicleBody(
+    ctx: CanvasRenderingContext2D,
+    car: Vehicle,
+    halfL: number,
+    halfW: number
+  ): void {
+    // Side mirrors
+    ctx.fillStyle = car.color;
+    ctx.fillRect(halfL * 0.18, -halfW - 2, 4, 3);
+    ctx.fillRect(halfL * 0.18, halfW - 1, 4, 3);
+
+    // Main chassis
+    ctx.fillStyle = car.color;
+    this.fillRoundedRect(ctx, -halfL, -halfW, car.length, car.width, 6);
+
+    // Subtle chassis outline
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
+    ctx.lineWidth = 1;
+    this.strokeRoundedRect(ctx, -halfL, -halfW, car.length, car.width, 6);
+
+    // Cabin / glass
+    ctx.fillStyle = '#0f172a';
+    if (car.kind === 'van') {
+      // Large front windshield + slight roof ribs
+      this.fillRoundedRect(ctx, halfL * 0.18, -halfW + 3, halfL * 0.56, car.width - 6, 3);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.fillRect(-halfL + 5, -halfW + 4, car.length * 0.5, 2);
+      ctx.fillRect(-halfL + 5, halfW - 6, car.length * 0.5, 2);
+    } else {
+      // Front & rear glass + roof
+      this.fillRoundedRect(ctx, -halfL * 0.55, -halfW + 3, car.length * 0.62, car.width - 6, 4);
+      ctx.fillStyle = car.color;
+      this.fillRoundedRect(ctx, -halfL * 0.32, -halfW + 4.5, car.length * 0.34, car.width - 9, 2.5);
+    }
+
+    // Taxi roof sign
+    if (car.kind === 'taxi') {
+      ctx.fillStyle = '#fef08a';
+      this.fillRoundedRect(ctx, -4, -5, 8, 10, 2);
+      ctx.strokeStyle = '#854d0e';
+      ctx.lineWidth = 0.8;
+      this.strokeRoundedRect(ctx, -4, -5, 8, 10, 2);
+    }
+  }
+
+  private drawTruckBody(
+    ctx: CanvasRenderingContext2D,
+    car: Vehicle,
+    halfL: number,
+    halfW: number,
+    isNight: boolean
+  ): void {
+    const cargoLen = car.length * 0.68;
+    const gapLen = 4;
+    const cabLen = car.length - cargoLen - gapLen;
+    const cabStart = halfL - cabLen;
+
+    // Dark chassis coupler under the gap between cargo box and cab
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(-halfL + cargoLen - 2, -halfW + 5, gapLen + 4, car.width - 10);
+
+    // Rear cargo box (baú)
+    ctx.fillStyle = '#f1f5f9';
+    this.fillRoundedRect(ctx, -halfL, -halfW, cargoLen, car.width, 3);
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 1.1;
+    this.strokeRoundedRect(ctx, -halfL, -halfW, cargoLen, car.width, 3);
+
+    // Longitudinal cargo roof ribs
+    ctx.fillStyle = '#cbd5e1';
+    for (let ry = -halfW + 5; ry <= halfW - 6; ry += 6) {
+      ctx.fillRect(-halfL + 4, ry, cargoLen - 8, 2);
+    }
+
+    // Amber side clearance lights on cargo box at night
+    if (isNight) {
+      ctx.fillStyle = '#facc15';
+      for (const lx of [-halfL + 8, -halfL + cargoLen - 10]) {
+        ctx.fillRect(lx, -halfW + 0.5, 3, 1.5);
+        ctx.fillRect(lx, halfW - 2, 3, 1.5);
+      }
+    }
+
+    // Side mirrors on cab
+    ctx.fillStyle = car.color;
+    ctx.fillRect(halfL - 7, -halfW - 2.5, 4, 3);
+    ctx.fillRect(halfL - 7, halfW - 0.5, 4, 3);
+
+    // Front cab
+    ctx.fillStyle = car.color;
+    this.fillRoundedRect(ctx, cabStart, -halfW + 1.5, cabLen, car.width - 3, 5);
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.5)';
+    ctx.lineWidth = 1;
+    this.strokeRoundedRect(ctx, cabStart, -halfW + 1.5, cabLen, car.width - 3, 5);
+
+    // Wide panoramic cab windshield
+    ctx.fillStyle = '#0f172a';
+    this.fillRoundedRect(ctx, cabStart + cabLen * 0.42, -halfW + 4, cabLen * 0.42, car.width - 8, 2.5);
+  }
+
+  private drawBusBody(
+    ctx: CanvasRenderingContext2D,
+    car: Vehicle,
+    halfL: number,
+    halfW: number,
+    isNight: boolean
+  ): void {
+    // Side mirrors near front
+    ctx.fillStyle = car.color;
+    ctx.fillRect(halfL - 8, -halfW - 2.5, 4.5, 3);
+    ctx.fillRect(halfL - 8, halfW - 0.5, 4.5, 3);
+
+    // Full-length bus body
+    ctx.fillStyle = car.color;
+    this.fillRoundedRect(ctx, -halfL, -halfW, car.length, car.width, 6);
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.5)';
+    ctx.lineWidth = 1.1;
+    this.strokeRoundedRect(ctx, -halfL, -halfW, car.length, car.width, 6);
+
+    // Front panoramic windshield & rear glass
+    ctx.fillStyle = '#0f172a';
+    this.fillRoundedRect(ctx, halfL - 12, -halfW + 3.5, 8.5, car.width - 7, 2.5);
+    this.fillRoundedRect(ctx, -halfL + 3.5, -halfW + 4.5, 4.5, car.width - 9, 2);
+
+    // Slim side window bands along both sides
+    ctx.fillRect(-halfL + 11, -halfW + 1.5, car.length - 26, 2.4);
+    ctx.fillRect(-halfL + 11, halfW - 3.9, car.length - 26, 2.4);
+
+    // Subtle lighter roof panel
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+    this.fillRoundedRect(ctx, -halfL + 12, -halfW + 5.5, car.length - 27, car.width - 11, 3);
+
+    // 2 rooftop A/C units
+    for (const acX of [-halfL + 22, 6]) {
+      ctx.fillStyle = '#e2e8f0';
+      this.fillRoundedRect(ctx, acX, -halfW + 8, 15, car.width - 16, 2);
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 0.8;
+      this.strokeRoundedRect(ctx, acX, -halfW + 8, 15, car.width - 16, 2);
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(acX + 3, -halfW + 10, 9, 1.5);
+      ctx.fillRect(acX + 3, halfW - 11.5, 9, 1.5);
+    }
+
+    // Amber roof clearance markers at night
+    if (isNight) {
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(halfL - 5, -halfW + 6, 2, 2);
+      ctx.fillRect(halfL - 5, halfW - 8, 2, 2);
     }
   }
 
@@ -677,6 +799,9 @@ export class CanvasRenderer {
     const isWalkLit =
       pedState === 'WALK' || (pedState === 'FLASHING' && flashVisible);
 
+    const isCautionBlink = snapshot.mode === 'night_blink';
+    const isCautionLit = snapshot.phase === 'NIGHT_BLINK_ON';
+
     // Pedestrian signal heads on the 4 corners
     for (const head of PEDESTRIAN_HEADS) {
       ctx.fillStyle = '#0f172a';
@@ -685,7 +810,12 @@ export class CanvasRenderer {
       ctx.lineWidth = 1.2;
       this.strokeRoundedRect(ctx, head.x - 10, head.y - 10, 20, 20, 5);
 
-      if (pedState === 'DONT_WALK') {
+      if (isCautionBlink) {
+        if (isCautionLit) {
+          this.drawPedSignalGlow(ctx, head.x, head.y, 'rgba(250, 204, 21,', isNight);
+          this.drawWalkingIcon(ctx, head.x, head.y, '#facc15');
+        }
+      } else if (pedState === 'DONT_WALK') {
         this.drawPedSignalGlow(ctx, head.x, head.y, 'rgba(239, 68, 68,', isNight);
         this.drawStandingIcon(ctx, head.x, head.y, '#ef4444');
       } else if (isWalkLit) {

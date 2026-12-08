@@ -170,7 +170,13 @@ function syncUI(snapshot: ControllerSnapshot): void {
   pedestrianBtn.classList.remove('requested', 'walk');
   pedestrianBadge.classList.remove('ready', 'requested', 'walk', 'disabled');
 
-  if (!pedSupported) {
+  if (snapshot.mode === 'night_blink') {
+    pedestrianBtn.disabled = true;
+    pedestrianBadge.classList.add('requested');
+    pedestrianBadge.textContent = 'Cautela Automática';
+    pedestrianHint.textContent =
+      'No amarelo intermitente, os carros cedem a vez automaticamente para pedestres na faixa com segurança.';
+  } else if (!pedSupported) {
     pedestrianBtn.disabled = true;
     pedestrianBadge.classList.add('disabled');
     pedestrianBadge.textContent = 'Indisponível';

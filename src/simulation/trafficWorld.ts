@@ -1,18 +1,29 @@
 import { DIRECTIONS, Direction } from '../core/protocol8086';
 import { ControllerSnapshot, VehicleAxis } from '../core/trafficController';
 import {
-  CROSSWALKS,
   DESPAWN_S,
   INTERSECTION_EXIT_S,
   laneToWorld,
-  Point2D,
+  PED_CORRIDOR_COUNT,
+  PED_CROSSWALK_EXIT_S,
+  PED_DESPAWN_S,
+  PED_SPAWN_S,
+  PED_STOP_S,
+  sidewalkToWorld,
   SPAWN_S,
   STOP_LINE_S,
 } from './geometry';
 
 export type TrafficDensity = 'low' | 'medium' | 'high';
 
-export type VehicleKind = 'sedan' | 'hatchback' | 'suv' | 'taxi' | 'van';
+export type VehicleKind =
+  | 'sedan'
+  | 'hatchback'
+  | 'suv'
+  | 'taxi'
+  | 'van'
+  | 'truck'
+  | 'bus';
 
 export interface Vehicle {
   id: number;
@@ -31,14 +42,16 @@ export interface Vehicle {
   angle: number;
 }
 
-export type PedestrianLifecycle = 'waiting' | 'crossing' | 'leaving';
+export type PedestrianLifecycle = 'approaching' | 'waiting' | 'crossing' | 'leaving';
 
 export interface Pedestrian {
   id: number;
   crosswalkIndex: number;
   reverse: boolean;
   lifecycle: PedestrianLifecycle;
-  progress: number;
+  /** 1D position along the sidewalk corridor (from PED_SPAWN_S to PED_DESPAWN_S). */
+  s: number;
+  hasCountedCross: boolean;
   lateralOffset: number;
   speed: number;
   walkPhase: number;
@@ -62,6 +75,7 @@ interface VehicleSpec {
   length: number;
   width: number;
   maxSpeed: number;
+  weight: number;
   colors: readonly string[];
 }
 
@@ -71,6 +85,7 @@ const VEHICLE_SPECS: readonly VehicleSpec[] = [
     length: 46,
     width: 24,
     maxSpeed: 145,
+    weight: 28,
     colors: ['#3b82f6', '#ef4444', '#e2e8f0', '#64748b', '#10b981'],
   },
   {
@@ -78,6 +93,7 @@ const VEHICLE_SPECS: readonly VehicleSpec[] = [
     length: 41,
     width: 23,
     maxSpeed: 152,
+    weight: 24,
     colors: ['#f97316', '#06b6d4', '#a855f7', '#ec4899', '#cbd5e1'],
   },
   {
@@ -85,6 +101,7 @@ const VEHICLE_SPECS: readonly VehicleSpec[] = [
     length: 50,
     width: 26,
     maxSpeed: 136,
+    weight: 18,
     colors: ['#1e293b', '#334155', '#0f766e', '#7c2d12', '#475569'],
   },
   {
@@ -92,6 +109,7 @@ const VEHICLE_SPECS: readonly VehicleSpec[] = [
     length: 46,
     width: 24,
     maxSpeed: 148,
+    weight: 12,
     colors: ['#facc15'],
   },
   {
@@ -99,9 +117,44 @@ const VEHICLE_SPECS: readonly VehicleSpec[] = [
     length: 56,
     width: 27,
     maxSpeed: 126,
+    weight: 8,
     colors: ['#f8fafc', '#94a3b8', '#2563eb'],
   },
+  {
+    kind: 'truck',
+    length: 76,
+    width: 30,
+    maxSpeed: 108,
+    weight: 5,
+    colors: ['#dc2626', '#2563eb', '#0f766e', '#d97706', '#334155'],
+  },
+  {
+    kind: 'bus',
+    length: 84,
+    width: 31,
+    maxSpeed: 112,
+    weight: 5,
+    colors: ['#0284c7', '#16a34a', '#ea580c', '#e11d48', '#2563eb'],
+  },
 ];
+
+const TOTAL_VEHICLE_WEIGHT = VEHICLE_SPECS.reduce((sum, spec) => sum + spec.weight, 0);
+
+function pickVehicleSpec(forcedKind?: VehicleKind): VehicleSpec {
+  if (forcedKind) {
+    const found = VEHICLE_SPECS.find((spec) => spec.kind === forcedKind);
+    if (found) return found;
+  }
+
+  let roll = Math.random() * TOTAL_VEHICLE_WEIGHT;
+  for (const spec of VEHICLE_SPECS) {
+    roll -= spec.weight;
+    if (roll <= 0) {
+      return spec;
+    }
+  }
+  return VEHICLE_SPECS[0];
+}
 
 const SHIRT_COLORS = ['#ef4444', '#3b82f6', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#06b6d4'];
 const HAIR_COLORS = ['#1e1b18', '#4a3525', '#78350f', '#d97706', '#94a3b8'];
@@ -118,6 +171,11 @@ const ACCEL = 115;
 const COMFORT_DECEL = 165;
 const MAX_DECEL = 260;
 
+const MAX_PEDESTRIANS = 14;
+const PED_MIN_GAP = 16;
+
+type CautionTurn = 'NS' | 'EW' | 'PED';
+
 export class TrafficWorld {
   private vehicles: Vehicle[] = [];
   private pedestrians: Pedestrian[] = [];
@@ -133,9 +191,11 @@ export class TrafficWorld {
 
   private carsPassed = 0;
   private pedestriansCrossed = 0;
-  private cautionGrantedAxis: VehicleAxis | null = null;
+  private cautionGrantedTurn: CautionTurn | null = null;
   private cautionLastAxis: VehicleAxis = 'EW';
   private cautionWaveStarted = false;
+  private cautionTurnsSincePed = 0;
+  private cautionPedGraceElapsed = 0;
 
   constructor() {
     this.seedInitialTraffic();
@@ -154,19 +214,23 @@ export class TrafficWorld {
     this.pedestrians = [];
     this.carsPassed = 0;
     this.pedestriansCrossed = 0;
-    this.cautionGrantedAxis = null;
+    this.cautionGrantedTurn = null;
     this.cautionLastAxis = 'EW';
     this.cautionWaveStarted = false;
+    this.cautionTurnsSincePed = 0;
+    this.cautionPedGraceElapsed = 0;
     this.spawnTimers = { N: 0.4, E: 1.1, S: 0.7, W: 1.6 };
     this.pedestrianSpawnTimer = 1.2;
     this.seedInitialTraffic();
   }
 
   public ensureWaitingPedestrians(): void {
-    const waitingCount = this.pedestrians.filter((p) => p.lifecycle === 'waiting').length;
-    const needed = Math.max(0, 3 - waitingCount);
+    const waitingOrApproaching = this.pedestrians.filter(
+      (p) => p.s <= PED_STOP_S + 2
+    ).length;
+    const needed = Math.max(0, 2 - waitingOrApproaching);
     for (let i = 0; i < needed; i++) {
-      this.spawnPedestrian();
+      this.trySpawnPedestrian();
     }
   }
 
@@ -174,6 +238,7 @@ export class TrafficWorld {
     if (dt <= 0) return;
 
     this.updateSpawning(dt);
+    this.updateCautionArbiter(dt, snapshot);
     this.updatePedestrians(dt, snapshot);
     this.updateVehicles(dt, snapshot);
   }
@@ -213,10 +278,12 @@ export class TrafficWorld {
   private seedInitialTraffic(): void {
     this.spawnVehicle('N', 195);
     this.spawnVehicle('S', 135);
-    this.spawnVehicle('E', 210);
-    this.spawnVehicle('W', 150);
-    this.spawnPedestrian(0, false);
-    this.spawnPedestrian(1, true);
+    this.spawnVehicle('E', 205, 'bus');
+    this.spawnVehicle('W', 150, 'truck');
+    this.spawnPedestrian(0, false, 70);
+    this.spawnPedestrian(1, true, 145);
+    this.spawnPedestrian(2, false, 205);
+    this.spawnPedestrian(3, true, 115);
   }
 
   private updateSpawning(dt: number): void {
@@ -232,9 +299,9 @@ export class TrafficWorld {
 
     this.pedestrianSpawnTimer -= dt;
     if (this.pedestrianSpawnTimer <= 0) {
-      this.pedestrianSpawnTimer = 2.4 + Math.random() * 2.6;
-      if (this.pedestrians.length < 10) {
-        this.spawnPedestrian();
+      this.pedestrianSpawnTimer = 1.7 + Math.random() * 1.4;
+      if (this.pedestrians.length < MAX_PEDESTRIANS) {
+        this.trySpawnPedestrian();
       }
     }
   }
@@ -249,8 +316,8 @@ export class TrafficWorld {
     this.spawnVehicle(dir, SPAWN_S);
   }
 
-  private spawnVehicle(dir: Direction, frontS: number): void {
-    const spec = VEHICLE_SPECS[Math.floor(Math.random() * VEHICLE_SPECS.length)];
+  private spawnVehicle(dir: Direction, frontS: number, forcedKind?: VehicleKind): void {
+    const spec = pickVehicleSpec(forcedKind);
     const color = spec.colors[Math.floor(Math.random() * spec.colors.length)];
     const speedJitter = 0.92 + Math.random() * 0.16;
     const centerS = frontS - spec.length / 2;
@@ -273,111 +340,132 @@ export class TrafficWorld {
     });
   }
 
-  private spawnPedestrian(forcedCrosswalk?: number, forcedReverse?: boolean): void {
+  private trySpawnPedestrian(): void {
+    if (this.pedestrians.length >= MAX_PEDESTRIANS) return;
+
+    const startCorridor = Math.floor(Math.random() * PED_CORRIDOR_COUNT);
+    for (let offset = 0; offset < PED_CORRIDOR_COUNT; offset++) {
+      const corridor = (startCorridor + offset) % PED_CORRIDOR_COUNT;
+      const reverse = Math.random() < 0.5;
+      const blocked = this.pedestrians.some(
+        (p) =>
+          p.crosswalkIndex === corridor &&
+          p.reverse === reverse &&
+          p.s < PED_SPAWN_S + 32
+      );
+      if (!blocked) {
+        this.spawnPedestrian(corridor, reverse, PED_SPAWN_S);
+        return;
+      }
+    }
+  }
+
+  private spawnPedestrian(
+    forcedCrosswalk?: number,
+    forcedReverse?: boolean,
+    initialS: number = PED_SPAWN_S
+  ): void {
     const crosswalkIndex =
-      forcedCrosswalk ?? Math.floor(Math.random() * CROSSWALKS.length);
+      forcedCrosswalk ?? Math.floor(Math.random() * PED_CORRIDOR_COUNT);
     const reverse = forcedReverse ?? Math.random() < 0.5;
-    const cw = CROSSWALKS[crosswalkIndex];
-    const waitPos = reverse ? cw.waitReverse : cw.waitForward;
-    const lateralOffset = (Math.random() - 0.5) * 14;
-    const pos = this.applyCrosswalkOffset(crosswalkIndex, waitPos, lateralOffset);
+    const lateralOffset = (Math.random() - 0.5) * 10;
+    const pose = sidewalkToWorld(crosswalkIndex, reverse, initialS, lateralOffset);
 
     this.pedestrians.push({
       id: this.nextId++,
       crosswalkIndex,
       reverse,
-      lifecycle: 'waiting',
-      progress: 0,
+      lifecycle: 'approaching',
+      s: initialS,
+      hasCountedCross: false,
       lateralOffset,
       speed: 44 + Math.random() * 12,
       walkPhase: Math.random() * Math.PI * 2,
-      x: pos.x,
-      y: pos.y,
-      angle: this.getCrosswalkHeading(crosswalkIndex, reverse),
+      x: pose.x,
+      y: pose.y,
+      angle: pose.angle,
       shirtColor: SHIRT_COLORS[Math.floor(Math.random() * SHIRT_COLORS.length)],
       hairColor: HAIR_COLORS[Math.floor(Math.random() * HAIR_COLORS.length)],
     });
   }
 
   private updatePedestrians(dt: number, snapshot: ControllerSnapshot): void {
-    const canStartCrossing = snapshot.pedestrianState === 'WALK';
+    let canStartCrossing = snapshot.pedestrianState === 'WALK';
+    if (snapshot.mode === 'night_blink') {
+      const anyCarReady =
+        this.hasApproachingVehicle('NS') || this.hasApproachingVehicle('EW');
+      canStartCrossing =
+        this.cautionGrantedTurn === 'PED' &&
+        (!anyCarReady || !this.cautionWaveStarted || this.cautionPedGraceElapsed < 0.6);
+    }
     const isFlashing = snapshot.pedestrianState === 'FLASHING';
     const survivors: Pedestrian[] = [];
 
-    for (const ped of this.pedestrians) {
-      const cw = CROSSWALKS[ped.crosswalkIndex];
-      const dx = cw.end.x - cw.start.x;
-      const dy = cw.end.y - cw.start.y;
-      const span = Math.hypot(dx, dy);
+    for (let corridor = 0; corridor < PED_CORRIDOR_COUNT; corridor++) {
+      for (const reverse of [false, true]) {
+        const streamPeds = this.pedestrians
+          .filter((p) => p.crosswalkIndex === corridor && p.reverse === reverse)
+          .sort((a, b) => b.s - a.s);
 
-      if (ped.lifecycle === 'waiting') {
-        if (canStartCrossing) {
-          ped.lifecycle = 'crossing';
-          ped.progress = 0;
+        for (let i = 0; i < streamPeds.length; i++) {
+          const ped = streamPeds[i];
+          const lead = i > 0 ? streamPeds[i - 1] : null;
+
+          if (ped.s > PED_STOP_S + 2) {
+            const inCrosswalk = ped.s < PED_CROSSWALK_EXIT_S;
+            const speedMultiplier = inCrosswalk && isFlashing ? 1.45 : 1.0;
+            ped.s += ped.speed * speedMultiplier * dt;
+            ped.walkPhase += dt * 11 * speedMultiplier;
+
+            if (ped.s >= PED_CROSSWALK_EXIT_S) {
+              if (!ped.hasCountedCross) {
+                ped.hasCountedCross = true;
+                this.pedestriansCrossed += 1;
+              }
+              ped.lifecycle = 'leaving';
+            } else {
+              ped.lifecycle = 'crossing';
+            }
+          } else {
+            let maxAllowedS = Infinity;
+            if (!canStartCrossing) {
+              maxAllowedS = Math.min(maxAllowedS, PED_STOP_S);
+            }
+            if (lead && lead.s <= PED_STOP_S + 2) {
+              maxAllowedS = Math.min(maxAllowedS, lead.s - PED_MIN_GAP);
+            }
+
+            if (ped.s >= maxAllowedS - 0.5) {
+              ped.s = Math.min(ped.s, maxAllowedS);
+              ped.lifecycle = 'waiting';
+            } else {
+              ped.s = Math.min(maxAllowedS, ped.s + ped.speed * dt);
+              ped.walkPhase += dt * 11;
+              ped.lifecycle = ped.s > PED_STOP_S + 2 ? 'crossing' : 'approaching';
+            }
+          }
+
+          const pose = sidewalkToWorld(
+            ped.crosswalkIndex,
+            ped.reverse,
+            ped.s,
+            ped.lateralOffset
+          );
+          ped.x = pose.x;
+          ped.y = pose.y;
+          ped.angle = pose.angle;
+
+          if (ped.s <= PED_DESPAWN_S) {
+            survivors.push(ped);
+          }
         }
-        survivors.push(ped);
-        continue;
-      }
-
-      if (ped.lifecycle === 'crossing') {
-        const speedMultiplier = isFlashing ? 1.45 : 1.0;
-        ped.progress += ((ped.speed * speedMultiplier) / span) * dt;
-        ped.walkPhase += dt * 11 * speedMultiplier;
-
-        const t = ped.reverse ? 1 - Math.min(1, ped.progress) : Math.min(1, ped.progress);
-        const base: Point2D = {
-          x: cw.start.x + dx * t,
-          y: cw.start.y + dy * t,
-        };
-        const offsetPos = this.applyCrosswalkOffset(ped.crosswalkIndex, base, ped.lateralOffset);
-        ped.x = offsetPos.x;
-        ped.y = offsetPos.y;
-
-        if (ped.progress >= 1) {
-          ped.lifecycle = 'leaving';
-          ped.progress = 0;
-          this.pedestriansCrossed += 1;
-        }
-        survivors.push(ped);
-        continue;
-      }
-
-      // 'leaving': step onto opposite sidewalk and fade out
-      ped.progress += (ped.speed / 28) * dt;
-      ped.walkPhase += dt * 9;
-      ped.x += Math.cos(ped.angle) * ped.speed * dt;
-      ped.y += Math.sin(ped.angle) * ped.speed * dt;
-
-      if (ped.progress < 1) {
-        survivors.push(ped);
       }
     }
 
     this.pedestrians = survivors;
   }
 
-  private applyCrosswalkOffset(
-    crosswalkIndex: number,
-    point: Point2D,
-    lateralOffset: number
-  ): Point2D {
-    // North & South crosswalks run horizontally -> offset along Y
-    if (crosswalkIndex === 0 || crosswalkIndex === 1) {
-      return { x: point.x, y: point.y + lateralOffset };
-    }
-    // West & East crosswalks run vertically -> offset along X
-    return { x: point.x + lateralOffset, y: point.y };
-  }
-
-  private getCrosswalkHeading(crosswalkIndex: number, reverse: boolean): number {
-    if (crosswalkIndex === 0 || crosswalkIndex === 1) {
-      return reverse ? Math.PI : 0;
-    }
-    return reverse ? -Math.PI / 2 : Math.PI / 2;
-  }
-
   private updateVehicles(dt: number, snapshot: ControllerSnapshot): void {
-    this.updateCautionArbiter(snapshot);
     const anyPedestrianCrossing = this.pedestrians.some((p) => p.lifecycle === 'crossing');
     const keptVehicles: Vehicle[] = [];
 
@@ -486,9 +574,11 @@ export class TrafficWorld {
         car.approach === 'N' || car.approach === 'S' ? 'NS' : 'EW';
       const otherAxis: VehicleAxis = carAxis === 'NS' ? 'EW' : 'NS';
       const approachingBox = car.s >= STOP_LINE_S - 110 && car.s <= INTERSECTION_EXIT_S;
-      const otherWaiting = this.hasApproachingVehicle(otherAxis);
+      const otherWaiting =
+        this.hasApproachingVehicle(otherAxis) ||
+        (this.hasWaitingPedestrian() && this.cautionTurnsSincePed >= 1);
       const canProceed =
-        this.cautionGrantedAxis === carAxis &&
+        this.cautionGrantedTurn === carAxis &&
         !(this.cautionWaveStarted && otherWaiting);
       return {
         mustStop: !canProceed,
@@ -548,10 +638,25 @@ export class TrafficWorld {
     return false;
   }
 
-  private updateCautionArbiter(snapshot: ControllerSnapshot): void {
+  private isPedestrianInCrosswalk(p: Pedestrian): boolean {
+    return p.s > PED_STOP_S + 2 && p.s < PED_CROSSWALK_EXIT_S;
+  }
+
+  private hasWaitingPedestrian(): boolean {
+    for (const p of this.pedestrians) {
+      if (p.s >= PED_STOP_S - 14 && p.s <= PED_STOP_S + 2) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private updateCautionArbiter(dt: number, snapshot: ControllerSnapshot): void {
     if (snapshot.mode !== 'night_blink') {
-      this.cautionGrantedAxis = null;
+      this.cautionGrantedTurn = null;
       this.cautionWaveStarted = false;
+      this.cautionTurnsSincePed = 0;
+      this.cautionPedGraceElapsed = 0;
       return;
     }
 
@@ -566,52 +671,92 @@ export class TrafficWorld {
       }
     }
 
-    if (nsInBox && !ewInBox) {
-      this.cautionGrantedAxis = 'NS';
+    let pedInBox = false;
+    for (const p of this.pedestrians) {
+      if (this.isPedestrianInCrosswalk(p)) {
+        pedInBox = true;
+        break;
+      }
+    }
+
+    if (this.cautionGrantedTurn === 'PED') {
+      this.cautionPedGraceElapsed += dt;
+    }
+
+    if (pedInBox && !nsInBox && !ewInBox) {
+      this.cautionGrantedTurn = 'PED';
+      this.cautionWaveStarted = true;
+      return;
+    }
+
+    if (nsInBox && !ewInBox && !pedInBox) {
+      this.cautionGrantedTurn = 'NS';
       this.cautionLastAxis = 'NS';
       this.cautionWaveStarted = true;
       return;
     }
 
-    if (ewInBox && !nsInBox) {
-      this.cautionGrantedAxis = 'EW';
+    if (ewInBox && !nsInBox && !pedInBox) {
+      this.cautionGrantedTurn = 'EW';
       this.cautionLastAxis = 'EW';
       this.cautionWaveStarted = true;
       return;
     }
 
-    if (nsInBox && ewInBox) {
+    if (nsInBox || ewInBox || pedInBox) {
       this.cautionWaveStarted = true;
       return;
     }
 
     const nsReady = this.hasApproachingVehicle('NS');
     const ewReady = this.hasApproachingVehicle('EW');
+    const pedReady = this.hasWaitingPedestrian();
 
     if (this.cautionWaveStarted) {
+      if (this.cautionGrantedTurn === 'PED') {
+        this.cautionTurnsSincePed = 0;
+      } else if (this.cautionGrantedTurn === 'NS' || this.cautionGrantedTurn === 'EW') {
+        this.cautionTurnsSincePed += 1;
+      }
       this.cautionWaveStarted = false;
-      this.cautionGrantedAxis = null;
+      this.cautionGrantedTurn = null;
+      this.cautionPedGraceElapsed = 0;
     }
 
-    if (this.cautionGrantedAxis !== null) {
-      const stillReady = this.cautionGrantedAxis === 'NS' ? nsReady : ewReady;
+    if (this.cautionGrantedTurn !== null) {
+      const stillReady =
+        this.cautionGrantedTurn === 'NS'
+          ? nsReady
+          : this.cautionGrantedTurn === 'EW'
+            ? ewReady
+            : pedReady;
       if (!stillReady) {
-        this.cautionGrantedAxis = null;
+        this.cautionGrantedTurn = null;
+        this.cautionPedGraceElapsed = 0;
       }
     }
 
-    if (this.cautionGrantedAxis === null) {
-      if (nsReady && ewReady) {
-        this.cautionGrantedAxis = this.cautionLastAxis === 'NS' ? 'EW' : 'NS';
-      } else if (nsReady) {
-        this.cautionGrantedAxis = 'NS';
-      } else if (ewReady) {
-        this.cautionGrantedAxis = 'EW';
-      }
-
-      if (this.cautionGrantedAxis !== null) {
-        this.cautionLastAxis = this.cautionGrantedAxis;
+    if (this.cautionGrantedTurn === null) {
+      if (pedReady && ((!nsReady && !ewReady) || this.cautionTurnsSincePed >= 2)) {
+        this.cautionGrantedTurn = 'PED';
         this.cautionWaveStarted = false;
+        this.cautionPedGraceElapsed = 0;
+      } else if (nsReady && ewReady) {
+        this.cautionGrantedTurn = this.cautionLastAxis === 'NS' ? 'EW' : 'NS';
+        this.cautionLastAxis = this.cautionGrantedTurn;
+        this.cautionWaveStarted = false;
+      } else if (nsReady) {
+        this.cautionGrantedTurn = 'NS';
+        this.cautionLastAxis = 'NS';
+        this.cautionWaveStarted = false;
+      } else if (ewReady) {
+        this.cautionGrantedTurn = 'EW';
+        this.cautionLastAxis = 'EW';
+        this.cautionWaveStarted = false;
+      } else if (pedReady) {
+        this.cautionGrantedTurn = 'PED';
+        this.cautionWaveStarted = false;
+        this.cautionPedGraceElapsed = 0;
       }
     }
   }

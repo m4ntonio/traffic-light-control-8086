@@ -12,8 +12,8 @@ O núcleo do simulador preserva o protocolo exato de **12 bits do registrador `A
   - Cruzamento de 4 vias (`N`, `E`, `S`, `W`) em mão direita com asfalto, faixas de rolamento, setas direcionais, linhas duplas amarelas e faixas de retenção.
   - 4 faixas de pedestres, calçadas com juntas de dilatação e 4 parques arborizados nas esquinas.
   - 4 conjuntos semafóricos posicionados com LEDs individuais (Vermelho, Amarelo, Verde) e brilho radial realista.
-  - 5 tipos de veículos (`sedan`, `hatchback`, `suv`, `taxi`, `van`) com aceleração, frenagem suave, distância segura entre carros (sem sobreposição) e luzes de freio.
-  - Pedestres animados que aguardam nas calçadas e atravessam na faixa quando o sinal libera.
+  - 7 tipos de veículos (`sedan`, `hatchback`, `suv`, `taxi`, `van`, `truck`, `bus`) com aceleração, frenagem suave, distância segura entre veículos (sem sobreposição) e luzes de freio.
+  - Pedestres animados que caminham continuamente pelas calçadas de uma ponta à outra, aguardam em fila no meio-fio quando o sinal está fechado, atravessam na faixa ao liberar e seguem pela calçada oposta até sair da tela.
 
 - **Modo Dia e Modo Noite**:
   - **Dia**: paleta diurna com parques iluminados, sombras suaves e marcações viárias nítidas.
@@ -27,7 +27,7 @@ O núcleo do simulador preserva o protocolo exato de **12 bits do registrador `A
 - **4 Modos de Operação**:
   - **Trânsito Real**: ciclo seguro com `18s` verde → `3.5s` amarelo → `1.5s` *all-red* de segurança entre os eixos Norte/Sul e Leste/Oeste.
   - **8086 Fiel (`emu8086`)**: reproduz exatamente a máquina de estados e os tempos do código `.asm` original (`5s` *all-red* inicial → `120s` T1 → `60s` T2 → `120s` T3 → `60s` T4 → `5s` *all-red*).
-  - **Amarelo Intermitente**: alterna `0x0492` e `0x0000` a cada `0.7s`, usando um árbitro de cautela alternada entre os eixos `NS` e `EW` para garantir travessia segura sem colisões e sem *deadlock*.
+  - **Amarelo Intermitente**: alterna `0x0492` e `0x0000` a cada `0.7s`, usando um árbitro de cautela alternada entre os eixos `NS`, `EW` e os **pedestres** (os carros cedem automaticamente a vez para travessias na faixa, sem colisões e sem *deadlock*).
   - **Emergência (`All-Red`)**: trava todas as 4 vias no vermelho (`0x0249`).
 
 - **Inspetor do Registrador `AX` (Porta `4`) e Controles**:
@@ -139,7 +139,7 @@ npm run preview
 
 ## Testes Automatizados
 
-A suíte com **Vitest** possui **7 testes** distribuídos em 2 arquivos:
+A suíte com **Vitest** possui **9 testes** distribuídos em 2 arquivos:
 
 - **`src/core/__tests__/trafficController.test.ts`** (6 testes):
   - *Round-trip* de `decodeRegisterAX` e `encodeSignals` para todas as 5 máscaras originais do 8086 (`0x0249`, `0x030C`, `0x079E`, `0x0861`, `0x0CF3`).
@@ -148,8 +148,10 @@ A suíte com **Vitest** possui **7 testes** distribuídos em 2 arquivos:
   - Invariante de segurança do modo `realistic` ao longo de múltiplos ciclos completos (Norte/Sul e Leste/Oeste nunca verdes simultaneamente).
   - Fluxo completo do botão de pedestre (encurtamento seguro do verde, `WALK` → `FLASHING` → `DONT_WALK` em `0x0249` e retomada no próximo eixo).
   - Comportamento dos modos `night_blink` e `emergency`.
-- **`src/simulation/__tests__/trafficWorld.test.ts`** (1 teste):
-  - Simulação de `60s` no modo `night_blink` garantindo zero colisões perpendiculares, zero *deadlock* e alternância justa entre os eixos `NS` e `EW`.
+- **`src/simulation/__tests__/trafficWorld.test.ts`** (3 testes):
+  - Simulação de `60s` no modo `night_blink` garantindo zero colisões perpendiculares, zero conflitos entre veículos e pedestres, zero *deadlock* e alternância justa entre `NS`, `EW` e pedestres.
+  - Fluxo contínuo de pedestres pelas calçadas: caminhada até a esquina, espera em fila enquanto `DONT_WALK`, travessia ao liberar `WALK` e saída pela calçada oposta.
+  - Presença de veículos pesados (`truck` e `bus`) com garantia de espaçamento seguro sem sobreposição em todas as vias.
 
 ---
 
