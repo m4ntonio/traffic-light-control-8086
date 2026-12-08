@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Controle de Semáforos 8086 — Simulador 2D em TypeScript</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="app-header">
+        <div class="title-group">
+          <div class="logo-lights" aria-hidden="true">
+            <span class="dot red"></span>
+            <span class="dot yellow"></span>
+            <span class="dot green"></span>
+          </div>
+          <div>
+            <h1>Controle de Semáforos 8086</h1>
+            <p class="subtitle">
+              Simulador 2D em Canvas 60 FPS baseado na Porta 4 (<code>AX</code>) do Project #6 em Assembly 8086
+            </p>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button id="theme-quick-btn" class="pill-btn" type="button" title="Alternar Dia / Noite (D)">
+            <span id="theme-quick-icon">☀️</span>
+            <span id="theme-quick-label">Modo Dia</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <section class="canvas-column">
+          <div class="canvas-stage">
+            <canvas
+              id="traffic-canvas"
+              width="800"
+              height="800"
+              aria-label="Simulação 2D de cruzamento de quatro vias com semáforos e pedestres"
+            ></canvas>
+
+            <div class="stage-overlay-top">
+              <div class="phase-badge">
+                <span id="phase-indicator-dot" class="phase-dot"></span>
+                <span id="overlay-phase-name">Norte/Sul Verde</span>
+                <span id="overlay-countdown" class="countdown-pill">18.0s</span>
+              </div>
+              <button
+                id="overlay-theme-btn"
+                class="overlay-icon-btn"
+                type="button"
+                title="Alternar Dia/Noite (D)"
+              >
+                🌙 Noite
+              </button>
+            </div>
+          </div>
+
+          <div class="canvas-legend">
+            <span><i class="legend-box ped-btn-sample"></i> Clique nos botões amarelos das esquinas ou aperte <strong>P</strong> para atravessar</span>
+            <span class="shortcuts">Atalhos: <kbd>Espaço</kbd> Pausar · <kbd>P</kbd> Pedestre · <kbd>D</kbd> Dia/Noite · <kbd>N</kbd> Pular · <kbd>R</kbd> Reiniciar</span>
+          </div>
+        </section>
+
+        <aside class="control-column">
+          <!-- Pedestrian Crossing Card -->
+          <section class="panel-card pedestrian-card">
+            <div class="card-header">
+              <h2>Botão de Pedestre</h2>
+              <span id="pedestrian-status-badge" class="status-badge ready">Pronto</span>
+            </div>
+            <button id="pedestrian-btn" class="pedestrian-cta" type="button">
+              <span class="ped-icon" aria-hidden="true">🚶</span>
+              <span>Solicitar Travessia <small>(P)</small></span>
+            </button>
+            <p id="pedestrian-hint" class="card-hint">
+              Ao solicitar, o verde atual é encurtado com segurança e todas as 4 vias fecham (<code>0x0249</code>) para travessia.
+            </p>
+          </section>
+
+          <!-- Operation Mode -->
+          <section class="panel-card">
+            <div class="card-header">
+              <h2>Modo de Operação</h2>
+            </div>
+            <div class="mode-grid" id="mode-selector">
+              <button type="button" class="mode-btn active" data-mode="realistic">
+                <strong>Trânsito Real</strong>
+                <span>18s verde · 3.5s amarelo · 1.5s all-red</span>
+              </button>
+              <button type="button" class="mode-btn" data-mode="8086">
+                <strong>8086 Fiel (emu8086)</strong>
+                <span>120s/60s · T1–T4 exatamente como .asm</span>
+              </button>
+              <button type="button" class="mode-btn" data-mode="night_blink">
+                <strong>Amarelo Intermitente</strong>
+                <span>Cautela alternada · 0x0492 / 0x0000</span>
+              </button>
+              <button type="button" class="mode-btn" data-mode="emergency">
+                <strong>Emergência (All-Red)</strong>
+                <span>Bloqueio total 0x0249</span>
+              </button>
+            </div>
+          </section>
+
+          <!-- Simulation Controls -->
+          <section class="panel-card">
+            <div class="card-header">
+              <h2>Controles da Simulação</h2>
+            </div>
+            <div class="action-row">
+              <button id="play-pause-btn" class="ctrl-btn primary" type="button">⏸ Pausar</button>
+              <button id="skip-phase-btn" class="ctrl-btn" type="button">⏭ Pular Fase</button>
+              <button id="reset-btn" class="ctrl-btn" type="button">↺ Reiniciar</button>
+            </div>
+
+            <div class="sub-control">
+              <span class="sub-label">Velocidade</span>
+              <div class="pill-group" id="speed-pills">
+                <button type="button" class="pill active" data-speed="1">1x</button>
+                <button type="button" class="pill" data-speed="5">5x</button>
+                <button type="button" class="pill" data-speed="10">10x</button>
+                <button type="button" class="pill" data-speed="30">30x</button>
+                <button type="button" class="pill" data-speed="60">60x</button>
+              </div>
+            </div>
+
+            <div class="sub-control">
+              <span class="sub-label">Fluxo de Carros</span>
+              <div class="pill-group" id="density-pills">
+                <button type="button" class="pill" data-density="low">Baixo</button>
+                <button type="button" class="pill active" data-density="medium">Médio</button>
+                <button type="button" class="pill" data-density="high">Alto</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- 8086 Register AX Inspector -->
+          <section class="panel-card register-card">
+            <div class="card-header">
+              <h2>Registrador <code>AX</code> (Porta 4)</h2>
+              <span id="ax-hex" class="hex-readout">0x030C</span>
+            </div>
+            <div id="ax-binary" class="binary-readout">0000_0011_0000_1100</div>
+            <div id="bit-grid" class="bit-grid" aria-label="Mapa dos 16 bits do registrador AX"></div>
+            <div class="bit-groups-legend">
+              <span><strong>W</strong>: B–9</span>
+              <span><strong>S</strong>: 8–6</span>
+              <span><strong>E</strong>: 5–3</span>
+              <span><strong>N</strong>: 2–0</span>
+            </div>
+          </section>
+
+          <!-- Telemetry -->
+          <section class="panel-card">
+            <div class="card-header">
+              <h2>Telemetria ao Vivo</h2>
+            </div>
+            <div class="stats-grid">
+              <div class="stat-box">
+                <span class="stat-value" id="stat-passed">0</span>
+                <span class="stat-label">Carros Passaram</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-value" id="stat-waiting">0</span>
+                <span class="stat-label">Na Fila</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-value" id="stat-pedestrians">0</span>
+                <span class="stat-label">Pedestres</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-value" id="stat-cycles">0</span>
+                <span class="stat-label">Ciclos</span>
+              </div>
+            </div>
+          </section>
+        </aside>
+      </main>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
