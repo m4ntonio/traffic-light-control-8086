@@ -36,6 +36,7 @@ const themeQuickLabel = requireElement<HTMLElement>('theme-quick-label');
 const pedestrianBtn = requireElement<HTMLButtonElement>('pedestrian-btn');
 const pedestrianBadge = requireElement<HTMLElement>('pedestrian-status-badge');
 const pedestrianHint = requireElement<HTMLElement>('pedestrian-hint');
+const autoPedestrianToggle = requireElement<HTMLButtonElement>('auto-pedestrian-toggle');
 
 const playPauseBtn = requireElement<HTMLButtonElement>('play-pause-btn');
 const skipPhaseBtn = requireElement<HTMLButtonElement>('skip-phase-btn');
@@ -165,6 +166,16 @@ function syncUI(snapshot: ControllerSnapshot): void {
     snapshot.mode === 'emergency' ? 'FIXO' : `${snapshot.remaining.toFixed(1)}s`;
   phaseIndicatorDot.style.background = getPhaseDotColor(snapshot);
 
+  // Auto-pedestrian toggle (only active in realistic mode)
+  const autoSupported = snapshot.mode === 'realistic';
+  autoPedestrianToggle.disabled = !autoSupported;
+  autoPedestrianToggle.classList.toggle('active', snapshot.autoPedestrian);
+  autoPedestrianToggle.setAttribute('aria-checked', String(snapshot.autoPedestrian));
+  const switchText = autoPedestrianToggle.querySelector('.switch-text');
+  if (switchText) {
+    switchText.textContent = snapshot.autoPedestrian ? 'ON' : 'OFF';
+  }
+
   // Pedestrian button UI
   const pedSupported = snapshot.mode === 'realistic' || snapshot.mode === '8086';
   pedestrianBtn.classList.remove('requested', 'walk');
@@ -189,7 +200,7 @@ function syncUI(snapshot: ControllerSnapshot): void {
     pedestrianBadge.textContent =
       snapshot.pedestrianState === 'WALK' ? 'Travessia Liberada!' : 'Encerrando...';
     pedestrianHint.textContent =
-      'Sinal fechado nas 4 vias (0x0249). Pedestres atravessando com segurança.';
+      'Sinal fechado nas 4 vias (0x0249) pelos 10s completos. Pedestres atravessando com segurança.';
   } else if (snapshot.pedestrianRequested) {
     pedestrianBtn.disabled = false;
     pedestrianBtn.classList.add('requested');
@@ -201,8 +212,16 @@ function syncUI(snapshot: ControllerSnapshot): void {
     pedestrianBtn.disabled = false;
     pedestrianBadge.classList.add('ready');
     pedestrianBadge.textContent = 'Pronto';
-    pedestrianHint.innerHTML =
-      'Ao solicitar, o verde atual é encurtado com segurança e todas as 4 vias fecham (<code>0x0249</code>) para travessia.';
+    if (snapshot.mode === 'realistic' && snapshot.autoPedestrian) {
+      pedestrianHint.innerHTML =
+        'Automático ativo: abre por 10s (<code>0x0249</code>) após N/S e L/O se houver pedestre esperando. Aperte P para antecipar.';
+    } else if (snapshot.mode === 'realistic') {
+      pedestrianHint.innerHTML =
+        'Modo manual: aperte P ou clique nas esquinas para fechar as 4 vias (<code>0x0249</code>) por 10s.';
+    } else {
+      pedestrianHint.innerHTML =
+        'Ao solicitar, o verde atual é encurtado com segurança e todas as 4 vias fecham (<code>0x0249</code>) para travessia.';
+    }
   }
 
   // Register AX inspector
@@ -234,6 +253,10 @@ function syncUI(snapshot: ControllerSnapshot): void {
 
 // Wire DOM events
 pedestrianBtn.addEventListener('click', triggerPedestrianButton);
+autoPedestrianToggle.addEventListener('click', () => {
+  controller.setAutoPedestrian(!controller.isAutoPedestrianEnabled());
+  syncUI(controller.getSnapshot());
+});
 themeQuickBtn.addEventListener('click', toggleTheme);
 overlayThemeBtn.addEventListener('click', toggleTheme);
 playPauseBtn.addEventListener('click', togglePause);
@@ -323,7 +346,8 @@ function tick(now: number): void {
 
     while (remainingSimDt > 0) {
       const subDt = Math.min(remainingSimDt, MAX_PHYSICS_SUBSTEP);
-      controller.step(subDt);
+      const hasWaitingPedestrians = world.getStats().waitingPedestrians > 0;
+      controller.step(subDt, { hasWaitingPedestrians });
       world.step(subDt, controller.getSnapshot());
       remainingSimDt -= subDt;
     }

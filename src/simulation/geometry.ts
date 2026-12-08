@@ -61,6 +61,54 @@ export function laneToWorld(approach: Direction, centerS: number): WorldPose {
   }
 }
 
+export const TURN_RADIUS = LANE_OFFSET; // 39
+export const TURN_START_S = ROAD_MIN; // 322
+export const TURN_ARC_LEN = (Math.PI / 2) * TURN_RADIUS;
+export const TURN_END_S = TURN_START_S + TURN_ARC_LEN;
+export const RIGHT_TURN_EXIT_OFFSET = ROAD_MAX - TURN_END_S;
+
+export const RIGHT_TURN_EXIT_APPROACH: Record<Direction, Direction> = {
+  N: 'E',
+  E: 'S',
+  S: 'W',
+  W: 'N',
+};
+
+/**
+ * Computes world `(x, y, angle)` along a 90-degree right-turn circular arc
+ * around the inner corner for the given approach.
+ */
+export function rightTurnArcToWorld(approach: Direction, arcDistance: number): WorldPose {
+  const theta = Math.max(0, Math.min(Math.PI / 2, arcDistance / TURN_RADIUS));
+
+  switch (approach) {
+    case 'N':
+      return {
+        x: ROAD_MIN + TURN_RADIUS * Math.cos(theta),
+        y: ROAD_MIN + TURN_RADIUS * Math.sin(theta),
+        angle: Math.PI / 2 + theta,
+      };
+    case 'S':
+      return {
+        x: ROAD_MAX - TURN_RADIUS * Math.cos(theta),
+        y: ROAD_MAX - TURN_RADIUS * Math.sin(theta),
+        angle: -Math.PI / 2 + theta,
+      };
+    case 'W':
+      return {
+        x: ROAD_MIN + TURN_RADIUS * Math.sin(theta),
+        y: ROAD_MAX - TURN_RADIUS * Math.cos(theta),
+        angle: theta,
+      };
+    case 'E':
+      return {
+        x: ROAD_MAX - TURN_RADIUS * Math.sin(theta),
+        y: ROAD_MIN + TURN_RADIUS * Math.cos(theta),
+        angle: Math.PI + theta,
+      };
+  }
+}
+
 export interface CornerPedestrianButton {
   id: string;
   x: number;

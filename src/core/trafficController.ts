@@ -37,6 +37,10 @@ export type PhaseId =
   | 'NIGHT_BLINK_OFF'
   | 'EMERGENCY_ALL_RED';
 
+export interface StepOptions {
+  hasWaitingPedestrians?: boolean;
+}
+
 export interface ControllerSnapshot {
   mode: ControllerMode;
   phase: PhaseId;
@@ -48,6 +52,7 @@ export interface ControllerSnapshot {
   signals: IntersectionSignals;
   pedestrianState: PedestrianSignalState;
   pedestrianRequested: boolean;
+  autoPedestrian: boolean;
   nextVehicleAxis: VehicleAxis;
   completedCycles: number;
   totalTime: number;
@@ -92,6 +97,8 @@ export class TrafficController {
   private remaining!: number;
   private elapsed!: number;
   private pedestrianRequested = false;
+  private autoPedestrian = true;
+  private pedestrianServedInCycle = false;
   private nextVehicleAxis: VehicleAxis = 'NS';
   private completedCycles = 0;
   private totalTime = 0;
@@ -105,12 +112,22 @@ export class TrafficController {
     if (this.mode === mode) return;
     this.mode = mode;
     this.pedestrianRequested = false;
+    this.pedestrianServedInCycle = false;
     this.nextVehicleAxis = 'NS';
     this.enterInitialPhaseForMode(mode);
   }
 
+  public setAutoPedestrian(enabled: boolean): void {
+    this.autoPedestrian = enabled;
+  }
+
+  public isAutoPedestrianEnabled(): boolean {
+    return this.autoPedestrian;
+  }
+
   public reset(): void {
     this.pedestrianRequested = false;
+    this.pedestrianServedInCycle = false;
     this.nextVehicleAxis = 'NS';
     this.completedCycles = 0;
     this.totalTime = 0;
@@ -143,14 +160,15 @@ export class TrafficController {
       return;
     }
     this.remaining = 0;
-    this.advancePhase();
+    this.advancePhase(false);
   }
 
-  public step(dtSeconds: number): void {
+  public step(dtSeconds: number, options?: StepOptions): void {
     if (dtSeconds <= 0 || !Number.isFinite(dtSeconds)) {
       return;
     }
 
+    const hasWaitingPedestrians = options?.hasWaitingPedestrians ?? false;
     this.totalTime += dtSeconds;
 
     if (this.phase === 'EMERGENCY_ALL_RED') {
@@ -167,7 +185,7 @@ export class TrafficController {
       } else {
         left -= this.remaining;
         this.remaining = 0;
-        this.advancePhase();
+        this.advancePhase(hasWaitingPedestrians);
       }
     }
   }
@@ -187,6 +205,7 @@ export class TrafficController {
       signals: decodeRegisterAX(registerAX),
       pedestrianState: this.computePedestrianState(),
       pedestrianRequested: this.pedestrianRequested,
+      autoPedestrian: this.autoPedestrian,
       nextVehicleAxis: this.nextVehicleAxis,
       completedCycles: this.completedCycles,
       totalTime: this.totalTime,
@@ -219,6 +238,9 @@ export class TrafficController {
 
     if (phase === 'PEDESTRIAN_WALK') {
       this.pedestrianRequested = false;
+      this.pedestrianServedInCycle = true;
+    } else if (phase === 'NS_GREEN') {
+      this.pedestrianServedInCycle = false;
     }
   }
 
@@ -238,7 +260,7 @@ export class TrafficController {
     return this.elapsed < PEDESTRIAN_WALK_SOLID_SECONDS ? 'WALK' : 'FLASHING';
   }
 
-  private advancePhase(): void {
+  private advancePhase(hasWaitingPedestrians: boolean): void {
     switch (this.phase) {
       // Realistic mode transitions
       case 'NS_GREEN':
@@ -263,14 +285,17 @@ export class TrafficController {
       case 'EW_GREEN':
         this.enterPhase('EW_YELLOW');
         break;
-      case 'EW_YELLOW':
+      case 'EW_YELLOW': {
         this.nextVehicleAxis = 'NS';
-        if (this.pedestrianRequested) {
+        const shouldAutoCross =
+          this.autoPedestrian && hasWaitingPedestrians && !this.pedestrianServedInCycle;
+        if (this.pedestrianRequested || shouldAutoCross) {
           this.enterPhase('PEDESTRIAN_WALK');
         } else {
           this.enterPhase('ALL_RED_TO_NS');
         }
         break;
+      }
       case 'ALL_RED_TO_NS':
         this.nextVehicleAxis = 'NS';
         if (this.pedestrianRequested) {

@@ -164,7 +164,7 @@ export class CanvasRenderer {
     }
 
     this.drawPedestrians(ctx, world.getPedestrians());
-    this.drawVehicles(ctx, world.getVehicles(), theme);
+    this.drawVehicles(ctx, world.getVehicles(), theme, visualTime);
 
     if (theme === 'night') {
       this.drawStreetlightPools(ctx);
@@ -420,9 +420,11 @@ export class CanvasRenderer {
   private drawVehicles(
     ctx: CanvasRenderingContext2D,
     vehicles: readonly Vehicle[],
-    theme: SceneTheme
+    theme: SceneTheme,
+    visualTime: number
   ): void {
     const isNight = theme === 'night';
+    const blinkerOn = Math.floor(visualTime * 4) % 2 === 0;
 
     for (const car of vehicles) {
       ctx.save();
@@ -465,6 +467,27 @@ export class CanvasRenderer {
       }
       ctx.fillRect(-halfL, -halfW + 3, 2.5, 4.5);
       ctx.fillRect(-halfL, halfW - 7.5, 2.5, 4.5);
+
+      // Blinking amber right turn signals
+      if (car.turnSignalActive && blinkerOn) {
+        const glowRadius = isNight ? 9 : 6.5;
+        const glowAlpha = isNight ? 0.72 : 0.48;
+        for (const bx of [halfL - 2, -halfL + 1.5]) {
+          const by = halfW - 2.5;
+          const grad = ctx.createRadialGradient(bx, by, 1, bx, by, glowRadius);
+          grad.addColorStop(0, `rgba(250, 204, 21, ${glowAlpha})`);
+          grad.addColorStop(1, 'rgba(250, 204, 21, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(bx, by, glowRadius, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#facc15';
+          ctx.beginPath();
+          ctx.arc(bx, by, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
 
       ctx.restore();
     }

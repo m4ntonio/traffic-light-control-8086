@@ -174,4 +174,72 @@ describe('TrafficController FSM', () => {
     expect(ctrl.getSnapshot().phase).toBe('EMERGENCY_ALL_RED');
     expect(ctrl.getSnapshot().registerAX).toBe(MASK_ALL_RED);
   });
+
+  it('auto-triggers full 10s PEDESTRIAN_WALK after NS + EW in realistic mode when pedestrians are waiting', () => {
+    const ctrl = new TrafficController('realistic');
+
+    // NS_GREEN (18s) -> NS_YELLOW (3.5s) -> ALL_RED_TO_EW (1.5s) -> EW_GREEN (18s) -> EW_YELLOW (3.5s)
+    ctrl.step(18 + 3.5 + 1.5 + 18);
+    expect(ctrl.getSnapshot().phase).toBe('EW_YELLOW');
+
+    ctrl.step(3.5, { hasWaitingPedestrians: true });
+    expect(ctrl.getSnapshot().phase).toBe('PEDESTRIAN_WALK');
+    expect(ctrl.getSnapshot().registerAX).toBe(MASK_ALL_RED);
+    expect(ctrl.getSnapshot().pedestrianState).toBe('WALK');
+
+    // Even if waiting pedestrians clear mid-walk, cars stay blocked for the full 10s
+    ctrl.step(7, { hasWaitingPedestrians: false });
+    expect(ctrl.getSnapshot().phase).toBe('PEDESTRIAN_WALK');
+    expect(ctrl.getSnapshot().pedestrianState).toBe('FLASHING');
+    expect(ctrl.getSnapshot().registerAX).toBe(MASK_ALL_RED);
+
+    ctrl.step(3, { hasWaitingPedestrians: false });
+    expect(ctrl.getSnapshot().phase).toBe('PEDESTRIAN_CLEAR');
+    expect(ctrl.getSnapshot().pedestrianState).toBe('DONT_WALK');
+    expect(ctrl.getSnapshot().registerAX).toBe(MASK_ALL_RED);
+
+    ctrl.step(2);
+    expect(ctrl.getSnapshot().phase).toBe('NS_GREEN');
+    expect(ctrl.getSnapshot().completedCycles).toBe(1);
+  });
+
+  it('skips automatic pedestrian phase when no pedestrians are waiting or when auto-pedestrian is OFF', () => {
+    const ctrl = new TrafficController('realistic');
+
+    ctrl.step(18 + 3.5 + 1.5 + 18 + 3.5, { hasWaitingPedestrians: false });
+    expect(ctrl.getSnapshot().phase).toBe('ALL_RED_TO_NS');
+    ctrl.step(1.5);
+    expect(ctrl.getSnapshot().phase).toBe('NS_GREEN');
+
+    ctrl.setAutoPedestrian(false);
+    ctrl.step(18 + 3.5 + 1.5 + 18 + 3.5, { hasWaitingPedestrians: true });
+    expect(ctrl.getSnapshot().phase).toBe('ALL_RED_TO_NS');
+  });
+
+  it('avoids duplicate pedestrian phase in the same cycle after early button demand and keeps 8086 mode manual', () => {
+    const ctrl = new TrafficController('realistic');
+
+    // Early manual demand during NS_GREEN
+    ctrl.step(2);
+    ctrl.requestPedestrianCrossing();
+    ctrl.step(3); // NS_GREEN finishes -> NS_YELLOW
+    ctrl.step(3.5); // NS_YELLOW -> PEDESTRIAN_WALK
+    expect(ctrl.getSnapshot().phase).toBe('PEDESTRIAN_WALK');
+
+    ctrl.step(10 + 2); // -> EW_GREEN
+    expect(ctrl.getSnapshot().phase).toBe('EW_GREEN');
+
+    // Finishing EW_YELLOW in the same cycle does NOT auto-open again
+    ctrl.step(18 + 3.5, { hasWaitingPedestrians: true });
+    expect(ctrl.getSnapshot().phase).toBe('ALL_RED_TO_NS');
+
+    // Next cycle resets flag and allows auto-open after EW_YELLOW
+    ctrl.step(1.5 + 18 + 3.5 + 1.5 + 18 + 3.5, { hasWaitingPedestrians: true });
+    expect(ctrl.getSnapshot().phase).toBe('PEDESTRIAN_WALK');
+
+    // 8086 mode stays strictly manual
+    const ctrl8086 = new TrafficController('8086');
+    ctrl8086.step(5 + 120 + 60 + 120 + 60, { hasWaitingPedestrians: true });
+    expect(ctrl8086.getSnapshot().phase).toBe('CYCLE_ALL_RED');
+  });
 });

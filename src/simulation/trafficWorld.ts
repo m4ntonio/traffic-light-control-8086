@@ -9,9 +9,15 @@ import {
   PED_DESPAWN_S,
   PED_SPAWN_S,
   PED_STOP_S,
+  RIGHT_TURN_EXIT_APPROACH,
+  RIGHT_TURN_EXIT_OFFSET,
+  rightTurnArcToWorld,
+  ROAD_MAX,
   sidewalkToWorld,
   SPAWN_S,
   STOP_LINE_S,
+  TURN_END_S,
+  TURN_START_S,
 } from './geometry';
 
 export type TrafficDensity = 'low' | 'medium' | 'high';
@@ -25,10 +31,15 @@ export type VehicleKind =
   | 'truck'
   | 'bus';
 
+export type VehicleTurn = 'straight' | 'right';
+
 export interface Vehicle {
   id: number;
   approach: Direction;
   kind: VehicleKind;
+  turn: VehicleTurn;
+  turnSignalActive: boolean;
+  exitingFromRightTurn: boolean;
   color: string;
   length: number;
   width: number;
@@ -276,10 +287,10 @@ export class TrafficWorld {
   }
 
   private seedInitialTraffic(): void {
-    this.spawnVehicle('N', 195);
-    this.spawnVehicle('S', 135);
-    this.spawnVehicle('E', 205, 'bus');
-    this.spawnVehicle('W', 150, 'truck');
+    this.spawnVehicle('N', 195, undefined, 'right');
+    this.spawnVehicle('S', 135, undefined, 'right');
+    this.spawnVehicle('E', 205, 'bus', 'straight');
+    this.spawnVehicle('W', 150, 'truck', 'straight');
     this.spawnPedestrian(0, false, 70);
     this.spawnPedestrian(1, true, 145);
     this.spawnPedestrian(2, false, 205);
@@ -316,8 +327,16 @@ export class TrafficWorld {
     this.spawnVehicle(dir, SPAWN_S);
   }
 
-  private spawnVehicle(dir: Direction, frontS: number, forcedKind?: VehicleKind): void {
+  private spawnVehicle(
+    dir: Direction,
+    frontS: number,
+    forcedKind?: VehicleKind,
+    forcedTurn?: VehicleTurn
+  ): void {
     const spec = pickVehicleSpec(forcedKind);
+    const turnChance = spec.kind === 'truck' || spec.kind === 'bus' ? 0.2 : 0.3;
+    const turn: VehicleTurn =
+      forcedTurn ?? (Math.random() < turnChance ? 'right' : 'straight');
     const color = spec.colors[Math.floor(Math.random() * spec.colors.length)];
     const speedJitter = 0.92 + Math.random() * 0.16;
     const centerS = frontS - spec.length / 2;
@@ -327,6 +346,9 @@ export class TrafficWorld {
       id: this.nextId++,
       approach: dir,
       kind: spec.kind,
+      turn,
+      turnSignalActive: false,
+      exitingFromRightTurn: false,
       color,
       length: spec.length,
       width: spec.width,
@@ -465,14 +487,47 @@ export class TrafficWorld {
     this.pedestrians = survivors;
   }
 
+  private findExitLaneMergeLead(
+    exitApproach: Direction,
+    lanesByDir: Record<Direction, Vehicle[]>,
+    keptVehicles: readonly Vehicle[]
+  ): Vehicle | null {
+    let closest: Vehicle | null = null;
+
+    const consider = (candidate: Vehicle) => {
+      if (candidate.approach !== exitApproach) return;
+      if (candidate.s < ROAD_MAX - 35) return;
+      if (!closest || candidate.s < closest.s) {
+        closest = candidate;
+      }
+    };
+
+    for (const v of lanesByDir[exitApproach]) {
+      consider(v);
+    }
+    for (const v of keptVehicles) {
+      consider(v);
+    }
+
+    return closest;
+  }
+
   private updateVehicles(dt: number, snapshot: ControllerSnapshot): void {
     const anyPedestrianCrossing = this.pedestrians.some((p) => p.lifecycle === 'crossing');
     const keptVehicles: Vehicle[] = [];
 
+    // Snapshot lane arrays before mutating `car.approach` on turn completion
+    // so each vehicle is updated exactly once per step.
+    const lanesByDir: Record<Direction, Vehicle[]> = { N: [], E: [], S: [], W: [] };
+    for (const v of this.vehicles) {
+      lanesByDir[v.approach].push(v);
+    }
     for (const dir of DIRECTIONS) {
-      const laneCars = this.vehicles
-        .filter((v) => v.approach === dir)
-        .sort((a, b) => b.s - a.s);
+      lanesByDir[dir].sort((a, b) => b.s - a.s);
+    }
+
+    for (const dir of DIRECTIONS) {
+      const laneCars = lanesByDir[dir];
 
       for (let i = 0; i < laneCars.length; i++) {
         const car = laneCars[i];
@@ -490,6 +545,27 @@ export class TrafficWorld {
           if (vSafeLead < desiredSpeed) {
             desiredSpeed = vSafeLead;
             hasObstacleAhead = true;
+          }
+        }
+
+        // 1b. Right-turn cornering slowdown & exit-lane merge guard
+        if (car.turn === 'right' && car.s >= STOP_LINE_S - 60) {
+          desiredSpeed = Math.min(desiredSpeed, car.maxSpeed * 0.58);
+
+          if (car.s >= STOP_LINE_S - 30) {
+            const exitApproach = RIGHT_TURN_EXIT_APPROACH[car.approach];
+            const exitLead = this.findExitLaneMergeLead(exitApproach, lanesByDir, keptVehicles);
+            if (exitLead) {
+              const virtualFrontS = car.s + RIGHT_TURN_EXIT_OFFSET;
+              const gap = exitLead.s - exitLead.length - virtualFrontS;
+              const safeDist = Math.max(0, gap - MIN_CAR_GAP);
+              const vSafeMerge =
+                safeDist < 0.5 ? 0 : Math.sqrt(2 * COMFORT_DECEL * safeDist);
+              if (vSafeMerge < desiredSpeed) {
+                desiredSpeed = vSafeMerge;
+                hasObstacleAhead = true;
+              }
+            }
           }
         }
 
@@ -544,7 +620,23 @@ export class TrafficWorld {
         }
 
         const centerS = car.s - car.length / 2;
-        const pose = laneToWorld(car.approach, centerS);
+        let pose;
+
+        if (car.turn === 'right' && centerS >= TURN_END_S) {
+          car.approach = RIGHT_TURN_EXIT_APPROACH[car.approach];
+          car.s = car.s + RIGHT_TURN_EXIT_OFFSET;
+          car.turn = 'straight';
+          car.turnSignalActive = false;
+          car.exitingFromRightTurn = true;
+          pose = laneToWorld(car.approach, car.s - car.length / 2);
+        } else if (car.turn === 'right' && centerS > TURN_START_S) {
+          car.turnSignalActive = true;
+          pose = rightTurnArcToWorld(car.approach, centerS - TURN_START_S);
+        } else {
+          car.turnSignalActive = car.turn === 'right' && car.s >= STOP_LINE_S - 140;
+          pose = laneToWorld(car.approach, centerS);
+        }
+
         car.x = pose.x;
         car.y = pose.y;
         car.angle = pose.angle;
@@ -625,6 +717,7 @@ export class TrafficWorld {
   }
 
   private isVehicleInsideBox(v: Vehicle): boolean {
+    if (v.exitingFromRightTurn) return false;
     return v.s > STOP_LINE_S + 2 && v.s - v.length < INTERSECTION_EXIT_S + 6;
   }
 

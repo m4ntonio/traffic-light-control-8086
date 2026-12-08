@@ -12,17 +12,17 @@ O núcleo do simulador preserva o protocolo exato de **12 bits do registrador `A
   - Cruzamento de 4 vias (`N`, `E`, `S`, `W`) em mão direita com asfalto, faixas de rolamento, setas direcionais, linhas duplas amarelas e faixas de retenção.
   - 4 faixas de pedestres, calçadas com juntas de dilatação e 4 parques arborizados nas esquinas.
   - 4 conjuntos semafóricos posicionados com LEDs individuais (Vermelho, Amarelo, Verde) e brilho radial realista.
-  - 7 tipos de veículos (`sedan`, `hatchback`, `suv`, `taxi`, `van`, `truck`, `bus`) com aceleração, frenagem suave, distância segura entre veículos (sem sobreposição) e luzes de freio.
+  - 7 tipos de veículos (`sedan`, `hatchback`, `suv`, `taxi`, `van`, `truck`, `bus`) com aceleração, frenagem suave, distância segura entre veículos (sem sobreposição), luzes de freio e conversões aleatórias à direita (`S → E`, `N → W`, `W → S`, `E → N`) em arco suave com seta piscando e mesclagem segura na via de saída.
   - Pedestres animados que caminham continuamente pelas calçadas de uma ponta à outra, aguardam em fila no meio-fio quando o sinal está fechado, atravessam na faixa ao liberar e seguem pela calçada oposta até sair da tela.
 
 - **Modo Dia e Modo Noite**:
   - **Dia**: paleta diurna com parques iluminados, sombras suaves e marcações viárias nítidas.
   - **Noite**: asfalto noturno, pools de luz quente nos postes das esquinas, cones de faróis projetados à frente dos carros, lanternas traseiras acesas e bloom reforçado nos LEDs dos semáforos.
 
-- **Botão de Pedestre Interativo**:
-  - Pode ser acionado pelo botão no painel lateral, pela tecla **`P`** ou **clicando diretamente nos botões amarelos das 4 esquinas** no Canvas.
-  - Quando solicitado durante uma fase verde longa (nos modos *Trânsito Real* ou *8086 Fiel*), reduz com segurança o tempo restante do verde, passa pela transição amarela normal e entra em **`PEDESTRIAN_WALK`** (`10s`), fechando as 4 vias (`0x0249`).
-  - Os primeiros `7s` ficam em `WALK` (verde fixo) e os `3s` finais em `FLASHING` (verde piscante), seguidos por `2s` de **`PEDESTRIAN_CLEAR`** (tudo vermelho) antes de retomar o próximo eixo viário sem pular a vez de nenhum sentido.
+- **Travessia Automática e Botão de Pedestre Interativo**:
+  - **Travessia automática por presença (Modo Trânsito Real)**: ao encerrar o ciclo dos dois sentidos (`N/S` e `L/O`), se houver ao menos um pedestre aguardando na calçada, todas as 4 vias fecham automaticamente (`0x0249`) pelos **10s** completos + **2s** de liberação (com interruptor `ON/OFF` no painel para alternar para modo 100% manual).
+  - **Antecipação pelo botão**: pode ser acionado pelo botão no painel lateral, pela tecla **`P`** ou **clicando diretamente nos botões amarelos das 4 esquinas** no Canvas. Reduz com segurança o verde atual e evita abertura duplicada no mesmo ciclo.
+  - Os primeiros `7s` de travessia ficam em `WALK` (verde fixo) e os `3s` finais em `FLASHING` (verde piscante), seguidos por `2s` de **`PEDESTRIAN_CLEAR`** (tudo vermelho) antes de retomar o próximo eixo viário sem pular a vez de nenhum sentido.
 
 - **4 Modos de Operação**:
   - **Trânsito Real**: ciclo seguro com `18s` verde → `3.5s` amarelo → `1.5s` *all-red* de segurança entre os eixos Norte/Sul e Leste/Oeste.
@@ -139,19 +139,22 @@ npm run preview
 
 ## Testes Automatizados
 
-A suíte com **Vitest** possui **9 testes** distribuídos em 2 arquivos:
+A suíte com **Vitest** possui **15 testes** distribuídos em 2 arquivos:
 
-- **`src/core/__tests__/trafficController.test.ts`** (6 testes):
+- **`src/core/__tests__/trafficController.test.ts`** (9 testes):
   - *Round-trip* de `decodeRegisterAX` e `encodeSignals` para todas as 5 máscaras originais do 8086 (`0x0249`, `0x030C`, `0x079E`, `0x0861`, `0x0CF3`).
   - Formatação hexadecimal, binária e mapeamento dos 16 bits.
   - Sequência temporal exata do modo `8086` (`5s → 120s → 60s → 120s → 60s → 5s`).
   - Invariante de segurança do modo `realistic` ao longo de múltiplos ciclos completos (Norte/Sul e Leste/Oeste nunca verdes simultaneamente).
   - Fluxo completo do botão de pedestre (encurtamento seguro do verde, `WALK` → `FLASHING` → `DONT_WALK` em `0x0249` e retomada no próximo eixo).
+  - Travessia automática após `NS + EW` com `10s` fixos fechados para carros, skip quando não há pedestre ou toggle `OFF`, proteção contra duplicidade no mesmo ciclo e preservação do modo `8086`.
   - Comportamento dos modos `night_blink` e `emergency`.
-- **`src/simulation/__tests__/trafficWorld.test.ts`** (3 testes):
+- **`src/simulation/__tests__/trafficWorld.test.ts`** (6 testes):
   - Simulação de `60s` no modo `night_blink` garantindo zero colisões perpendiculares, zero conflitos entre veículos e pedestres, zero *deadlock* e alternância justa entre `NS`, `EW` e pedestres.
   - Fluxo contínuo de pedestres pelas calçadas: caminhada até a esquina, espera em fila enquanto `DONT_WALK`, travessia ao liberar `WALK` e saída pela calçada oposta.
   - Presença de veículos pesados (`truck` e `bus`) com garantia de espaçamento seguro sem sobreposição em todas as vias.
+  - Integração completa da travessia automática de pedestres no modo `realistic` sem acionamento manual do botão.
+  - Continuidade geométrica dos arcos de conversão à direita (`N → E`, `E → S`, `S → W`, `W → N`) e execução completa da curva com seta piscando e mesclagem sem sobreposição na via de saída.
 
 ---
 

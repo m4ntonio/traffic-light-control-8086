@@ -73,8 +73,22 @@
               <span class="ped-icon" aria-hidden="true">🚶</span>
               <span>Solicitar Travessia <small>(P)</small></span>
             </button>
+            <div class="ped-auto-row">
+              <span class="ped-auto-label">Travessia automática (após N/S + L/O)</span>
+              <button
+                id="auto-pedestrian-toggle"
+                class="switch-btn active"
+                type="button"
+                role="switch"
+                aria-checked="true"
+                aria-label="Travessia automática após N/S e L/O"
+              >
+                <span class="switch-thumb"></span>
+                <span class="switch-text">ON</span>
+              </button>
+            </div>
             <p id="pedestrian-hint" class="card-hint">
-              Ao solicitar, o verde atual é encurtado com segurança e todas as 4 vias fecham (<code>0x0249</code>) para travessia.
+              Automático ativo: abre por 10s (<code>0x0249</code>) após N/S e L/O se houver pedestre esperando. Aperte P para antecipar.
             </p>
           </section>
 
