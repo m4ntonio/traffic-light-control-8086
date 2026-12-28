@@ -4,6 +4,8 @@ Simulador interativo de controle de tráfego em **60 FPS** construído com **Typ
 
 O núcleo do simulador preserva o protocolo exato de **12 bits do registrador `AX` enviado à porta de I/O `4`**, enquanto entrega um cenário urbano completo em tempo real com veículos, pedestres, botão de travessia e modo Dia/Noite.
 
+> **Demo Online (GitHub Pages):** [https://m4ntonio.github.io/traffic-light-control-8086/](https://m4ntonio.github.io/traffic-light-control-8086/)
+
 ---
 
 ## Funcionalidades Principais
